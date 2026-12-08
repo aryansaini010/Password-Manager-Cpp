@@ -30,10 +30,13 @@ bool StorageManager::unlockVault(const QString& masterPassword) {
     m_salt = QByteArray::fromBase64(vaultObj["salt"].toString().toLatin1());
     QByteArray encryptedData = QByteArray::fromBase64(vaultObj["data"].toString().toLatin1());
     
-    QByteArray derivedKey = CryptoUtils::deriveKey(masterPassword, m_salt);
+    const bool legacy = !vaultObj.contains("version");
+    QByteArray derivedKey = CryptoUtils::deriveKey(masterPassword, m_salt, legacy ? 10000 : 600000);
     
     bool ok;
-    QByteArray decryptedData = CryptoUtils::decrypt(encryptedData, derivedKey, ok);
+    QByteArray decryptedData = legacy
+        ? CryptoUtils::decryptLegacy(encryptedData, derivedKey, ok)
+        : CryptoUtils::decrypt(encryptedData, derivedKey, ok);
     if (!ok) return false; // Authentication failed
     
     m_key = derivedKey;
@@ -44,6 +47,16 @@ bool StorageManager::unlockVault(const QString& masterPassword) {
     m_entries.clear();
     for (int i = 0; i < entriesArr.size(); ++i) {
         m_entries.append(Entry::fromJson(entriesArr[i].toObject()));
+    }
+
+    if (legacy) {
+        // Keep a backup, then convert the vault to AES-256-GCM
+        file.close();
+        const QString backup = m_filePath + ".bak";
+        if (!QFile::exists(backup) && !QFile::copy(m_filePath, backup)) return true;
+        m_salt = CryptoUtils::generateRandomBytes(16);
+        m_key = CryptoUtils::deriveKey(masterPassword, m_salt);
+        save();
     }
     return true;
 }
@@ -90,6 +103,8 @@ void StorageManager::save() {
     dataObj["entries"] = entriesArr;
     
     QByteArray encryptedData = CryptoUtils::encrypt(QJsonDocument(dataObj).toJson(QJsonDocument::Compact), m_key);
+    if (encryptedData.isEmpty()) return; // never overwrite the vault with nothing
+    vaultObj["version"] = 2;
     vaultObj["data"] = QString::fromLatin1(encryptedData.toBase64());
     
     QFile file(m_filePath);
