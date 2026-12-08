@@ -1,4 +1,4 @@
-# Password Manager Interview Prep Guide
+# Password Manager  Guide
 
 ## 1. Project Overview
 This is a secure, offline password manager built from scratch using **C++** and the **Qt Framework**. It encrypts your sensitive data on your device, guarding it behind a single master password.
